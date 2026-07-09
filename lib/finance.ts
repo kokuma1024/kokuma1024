@@ -1,16 +1,30 @@
 import type { FinancialMonthly } from "@/types/finance";
 import type { Transaction } from "@/types/transaction";
 
+/** ISO文字列を閲覧環境のローカル日付（YYYY-MM-DD）にする */
+export function localDateString(iso: string): string {
+  const d = new Date(iso);
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  return `${y}-${m}-${day}`;
+}
+
 export function calculateMonthlyFinance(
   transactions: Transaction[],
   idealMonthlyIncome: number,
   month: string
 ): FinancialMonthly {
-  const revenueTotal = transactions
+  // 対象月に発生した取引のみ集計する（データが月をまたいで蓄積されるため）
+  const monthly = transactions.filter((tx) =>
+    localDateString(tx.occurredAt).startsWith(month)
+  );
+
+  const revenueTotal = monthly
     .filter((tx) => tx.type === "revenue")
     .reduce((sum, tx) => sum + tx.amount, 0);
 
-  const expenseTotal = transactions
+  const expenseTotal = monthly
     .filter((tx) => tx.type === "expense")
     .reduce((sum, tx) => sum + tx.amount, 0);
 
@@ -41,7 +55,9 @@ export function sumRevenueOnDate(
   date: string
 ): number {
   return transactions
-    .filter((tx) => tx.type === "revenue" && tx.occurredAt.slice(0, 10) === date)
+    .filter(
+      (tx) => tx.type === "revenue" && localDateString(tx.occurredAt) === date
+    )
     .reduce((sum, tx) => sum + tx.amount, 0);
 }
 

@@ -1,4 +1,4 @@
-# KOKUMA CEO Cockpit v0.1
+# KOKUMA CEO Cockpit v0.2
 
 AI駆動の小さな会社を**朝5分で確認・判断**するためのダッシュボード。
 
@@ -13,15 +13,21 @@ AI駆動の小さな会社を**朝5分で確認・判断**するためのダッ�
 - AI-VOWからのひとことアドバイス表示
 - アジェンダ追加・完了報告（直近メモへ追加）
 - レスポンシブ対応（スマホは1カラム）
-- 記録・判断の状態を localStorage に保存（リロードしても保持）
 - 保留したアジェンダは翌朝6:00を過ぎると自動で再表示
 
-初期データはモック（`lib/mock-data.ts`）、永続化はブラウザ localStorage（`lib/storage.ts`）。DB接続は v0.2 で Supabase に移行予定。
+## v0.2: Supabase 永続化
+
+環境変数が設定されていれば **Supabase** をデータストアとして使用し、未設定なら **localStorage** にフォールバックします（`lib/supabase.ts` / `lib/repo.ts` / `lib/storage.ts`）。
+
+テーブル: `agendas` / `transactions` / `decisions` / `memos`（マイグレーション `create_cockpit_tables` 適用済み）。
+
+認証は未導入のため、RLSは有効化しつつ anon キーに全操作を許可する暫定ポリシーです。認証導入時に `user_id` ベースのポリシーへ差し替えてください。
 
 ## 起動方法
 
 ```bash
 npm install
+cp .env.example .env.local   # Supabase接続情報を記入（省略時はlocalStorageモード）
 npm run dev
 ```
 

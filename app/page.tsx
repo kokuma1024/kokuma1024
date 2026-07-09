@@ -14,10 +14,20 @@ import TransactionModal from "@/components/TransactionModal";
 import { deriveUrgencyLabel, sortAgendas, tomorrowMorning } from "@/lib/agenda";
 import {
   calculateMonthlyFinance,
+  localDateString,
   previousDate,
   sumRevenueOnDate,
 } from "@/lib/finance";
 import { formatClock } from "@/lib/format";
+import {
+  fetchAll,
+  insertAgendaRemote,
+  insertDecisionRemote,
+  insertMemoRemote,
+  insertTransactionRemote,
+  updateAgendaStatusRemote,
+} from "@/lib/repo";
+import { isSupabaseConfigured } from "@/lib/supabase";
 import {
   aiVowAdvice,
   idealMonthlyIncome,
@@ -56,56 +66,82 @@ export default function Home() {
   const [lastUpdated, setLastUpdated] = useState("--:--");
   const touchLastUpdated = () => setLastUpdated(formatClock(new Date()));
 
-  // 保存済み状態の復元はSSR後にしか行えないため、マウント時にまとめて実行する
-  /* eslint-disable react-hooks/set-state-in-effect */
+  // 「今日」の基準日。SSRとの不一致を避けるため初期値はモック基準日とし、マウント後に実日付へ更新
+  const [today, setToday] = useState(referenceDate);
+
+  // 保存済み状態の復元はSSR後にしか行えないため、マウント時にまとめて実行する。
+  // Supabase設定済みならDBから、未設定ならlocalStorageから読み込む。
+   
   const [restored, setRestored] = useState(false);
   useEffect(() => {
-    const stored = loadState();
-    if (stored) {
-      // 保留期限（翌朝）を過ぎたアジェンダは open に戻して再表示する
+    // 保留期限（翌朝）を過ぎたアジェンダは open に戻して再表示する
+    const reopenExpired = (items: Agenda[], onReopen?: (id: string) => void) => {
       const now = Date.now();
-      setAgendas(
-        stored.agendas.map((agenda) =>
+      return items.map((agenda) => {
+        if (
           agenda.status === "snoozed" &&
           agenda.snoozeUntil &&
           new Date(agenda.snoozeUntil).getTime() <= now
-            ? {
-                ...agenda,
-                status: "open",
-                snoozeUntil: undefined,
-                updatedAt: new Date().toISOString(),
-              }
-            : agenda
-        )
-      );
-      setTransactions(stored.transactions);
-      setDecisions(stored.decisions);
-      setMemos(stored.memos);
-    }
-    setRestored(true);
-    setLastUpdated(formatClock(new Date()));
-  }, []);
-  /* eslint-enable react-hooks/set-state-in-effect */
+        ) {
+          onReopen?.(agenda.id);
+          return {
+            ...agenda,
+            status: "open" as const,
+            snoozeUntil: undefined,
+            updatedAt: new Date().toISOString(),
+          };
+        }
+        return agenda;
+      });
+    };
 
-  // 復元完了後は変更のたびに localStorage へ保存（v0.2 で Supabase に移行）
+    async function load() {
+      if (isSupabaseConfigured) {
+        try {
+          const data = await fetchAll();
+          setAgendas(
+            reopenExpired(data.agendas, (id) => {
+              updateAgendaStatusRemote(id, "open").catch(console.error);
+            })
+          );
+          setTransactions(data.transactions);
+          setMemos(data.memos);
+        } catch (error) {
+          console.error("Supabaseからの読み込みに失敗しました", error);
+        }
+      } else {
+        const stored = loadState();
+        if (stored) {
+          setAgendas(reopenExpired(stored.agendas));
+          setTransactions(stored.transactions);
+          setDecisions(stored.decisions);
+          setMemos(stored.memos);
+        }
+      }
+      setToday(localDateString(new Date().toISOString()));
+      setRestored(true);
+      setLastUpdated(formatClock(new Date()));
+    }
+
+    load();
+  }, []);
+   
+
+  // localStorageモードのみ: 復元完了後は変更のたびに保存する
   useEffect(() => {
-    if (!restored) return;
+    if (!restored || isSupabaseConfigured) return;
     saveState({ agendas, transactions, decisions, memos });
   }, [restored, agendas, transactions, decisions, memos]);
 
   const finance = useMemo(
     () =>
-      calculateMonthlyFinance(
-        transactions,
-        idealMonthlyIncome,
-        referenceDate.slice(0, 7)
-      ),
-    [transactions]
+      calculateMonthlyFinance(transactions, idealMonthlyIncome, today.slice(0, 7)),
+    [transactions, today]
   );
 
   const yesterdayRevenue = useMemo(
-    () => sumRevenueOnDate(transactions, previousDate(referenceDate)),
-    [transactions]
+    () => sumRevenueOnDate(transactions, previousDate(today)),
+    [transactions, today]
   );
 
   const displayedAgendas = useMemo(
@@ -122,16 +158,17 @@ export default function Home() {
   const otherCount = totalSignalCount - displayedAgendas.length;
 
   function recordDecision(agendaId: string, action: DecisionAction) {
-    setDecisions((prev) => [
-      ...prev,
-      {
-        id: `decision-${Date.now()}-${agendaId}`,
-        agendaId,
-        action,
-        decidedBy: "kokuma",
-        createdAt: new Date().toISOString(),
-      },
-    ]);
+    const decision: Decision = {
+      id: `decision-${Date.now()}-${agendaId}`,
+      agendaId,
+      action,
+      decidedBy: "kokuma",
+      createdAt: new Date().toISOString(),
+    };
+    setDecisions((prev) => [...prev, decision]);
+    if (isSupabaseConfigured) {
+      insertDecisionRemote(decision).catch(console.error);
+    }
   }
 
   function updateAgendaStatus(
@@ -152,6 +189,11 @@ export default function Home() {
       )
     );
     setActedIds((prev) => new Set(prev).add(id));
+    if (isSupabaseConfigured) {
+      updateAgendaStatusRemote(id, status, extra.snoozeUntil).catch(
+        console.error
+      );
+    }
     touchLastUpdated();
   }
 
@@ -179,22 +221,23 @@ export default function Home() {
     }
   ) {
     const now = new Date().toISOString();
-    setAgendas((prev) => [
-      ...prev,
-      {
-        id: `agenda-${Date.now()}`,
-        title: input.title,
-        reason: input.reason,
-        priority: input.priority,
-        riskLevel: input.priority === "R" ? "S" : input.priority,
-        urgencyLabel: deriveUrgencyLabel(input.dueAt),
-        status: "open",
-        productId: input.productId,
-        dueAt: input.dueAt,
-        createdAt: now,
-        updatedAt: now,
-      },
-    ]);
+    const agenda: Agenda = {
+      id: `agenda-${Date.now()}`,
+      title: input.title,
+      reason: input.reason,
+      priority: input.priority,
+      riskLevel: input.priority === "R" ? "S" : input.priority,
+      urgencyLabel: deriveUrgencyLabel(input.dueAt),
+      status: "open",
+      productId: input.productId,
+      dueAt: input.dueAt,
+      createdAt: now,
+      updatedAt: now,
+    };
+    setAgendas((prev) => [...prev, agenda]);
+    if (isSupabaseConfigured) {
+      insertAgendaRemote(agenda).catch(console.error);
+    }
     touchLastUpdated();
   }
 
@@ -202,15 +245,16 @@ export default function Home() {
     type: TransactionType,
     input: Omit<Transaction, "id" | "createdAt" | "type">
   ) {
-    setTransactions((prev) => [
-      ...prev,
-      {
-        ...input,
-        id: `tx-${type}-${Date.now()}`,
-        type,
-        createdAt: new Date().toISOString(),
-      },
-    ]);
+    const tx: Transaction = {
+      ...input,
+      id: `tx-${type}-${Date.now()}`,
+      type,
+      createdAt: new Date().toISOString(),
+    };
+    setTransactions((prev) => [...prev, tx]);
+    if (isSupabaseConfigured) {
+      insertTransactionRemote(tx).catch(console.error);
+    }
     touchLastUpdated();
   }
 
@@ -219,16 +263,17 @@ export default function Home() {
     body?: string;
     relatedAgendaId?: string;
   }) {
-    setMemos((prev) => [
-      {
-        id: `memo-${Date.now()}`,
-        title: input.title,
-        body: input.body,
-        relatedAgendaId: input.relatedAgendaId,
-        createdAt: new Date().toISOString(),
-      },
-      ...prev,
-    ]);
+    const memo: Memo = {
+      id: `memo-${Date.now()}`,
+      title: input.title,
+      body: input.body,
+      relatedAgendaId: input.relatedAgendaId,
+      createdAt: new Date().toISOString(),
+    };
+    setMemos((prev) => [memo, ...prev]);
+    if (isSupabaseConfigured) {
+      insertMemoRemote(memo).catch(console.error);
+    }
     touchLastUpdated();
   }
 
