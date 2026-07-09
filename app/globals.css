@@ -1,0 +1,31 @@
+@import "tailwindcss";
+
+@theme {
+  /* KOKUMA CEO Cockpit — 夜明け前のダークトーン */
+  --color-bg: #0b1117;
+  --color-card: #121a24;
+  --color-card-strong: #172232;
+  --color-ink: #f4f6f8;
+  --color-sub: #a7b0bc;
+  --color-positive: #22c55e;
+  --color-danger: #ef4444;
+  --color-warning: #f97316;
+  --color-caution: #eab308;
+  --color-info: #3b82f6;
+  --color-accent: #8b5cf6;
+
+  --font-sans: "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Noto Sans JP",
+    "Yu Gothic UI", "Meiryo", ui-sans-serif, system-ui, sans-serif;
+
+  --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.35), 0 8px 24px rgba(0, 0, 0, 0.25);
+}
+
+html {
+  color-scheme: dark;
+}
+
+body {
+  background: var(--color-bg);
+  color: var(--color-ink);
+  font-family: var(--font-sans);
+}
