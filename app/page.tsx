@@ -28,6 +28,7 @@ import {
   otherSignalCount,
   referenceDate,
 } from "@/lib/mock-data";
+import { loadState, saveState } from "@/lib/storage";
 import type { Agenda, AgendaStatus } from "@/types/agenda";
 import type { Decision, DecisionAction } from "@/types/decision";
 import type { Memo } from "@/types/memo";
@@ -39,7 +40,7 @@ export default function Home() {
   const [agendas, setAgendas] = useState<Agenda[]>(mockAgendas);
   const [transactions, setTransactions] =
     useState<Transaction[]>(mockTransactions);
-  const [, setDecisions] = useState<Decision[]>([]);
+  const [decisions, setDecisions] = useState<Decision[]>([]);
   const [memos, setMemos] = useState<Memo[]>(mockMemos);
 
   // このセッション中に判断済みのアジェンダは、フィードバック表示のため一覧に残す
@@ -54,10 +55,43 @@ export default function Home() {
   // SSRとのハイドレーション不一致を避けるため、時刻はマウント後に設定する
   const [lastUpdated, setLastUpdated] = useState("--:--");
   const touchLastUpdated = () => setLastUpdated(formatClock(new Date()));
+
+  // 保存済み状態の復元はSSR後にしか行えないため、マウント時にまとめて実行する
+  /* eslint-disable react-hooks/set-state-in-effect */
+  const [restored, setRestored] = useState(false);
   useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect
+    const stored = loadState();
+    if (stored) {
+      // 保留期限（翌朝）を過ぎたアジェンダは open に戻して再表示する
+      const now = Date.now();
+      setAgendas(
+        stored.agendas.map((agenda) =>
+          agenda.status === "snoozed" &&
+          agenda.snoozeUntil &&
+          new Date(agenda.snoozeUntil).getTime() <= now
+            ? {
+                ...agenda,
+                status: "open",
+                snoozeUntil: undefined,
+                updatedAt: new Date().toISOString(),
+              }
+            : agenda
+        )
+      );
+      setTransactions(stored.transactions);
+      setDecisions(stored.decisions);
+      setMemos(stored.memos);
+    }
+    setRestored(true);
     setLastUpdated(formatClock(new Date()));
   }, []);
+  /* eslint-enable react-hooks/set-state-in-effect */
+
+  // 復元完了後は変更のたびに localStorage へ保存（v0.2 で Supabase に移行）
+  useEffect(() => {
+    if (!restored) return;
+    saveState({ agendas, transactions, decisions, memos });
+  }, [restored, agendas, transactions, decisions, memos]);
 
   const finance = useMemo(
     () =>
